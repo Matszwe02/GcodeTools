@@ -36,16 +36,13 @@ class Tools:
         Read slicer's config from `Gcode`
         """
         metadata = {}
-        start_id, end_id = -1, -1
-        for id, block in enumerate(gcode):
+        commands = [block.command for block in gcode]
+        start_id = min(MetaParser.find_keywords(commands, [MetaParser.CONFIG_START])[0], default=-1)
+        if start_id == -1: return None
+        end_id = next((i for i in range(start_id, len(commands)) if any(end.command.search(commands[i]) for end in MetaParser.CONFIG_END)), -1)
+        if end_id - start_id > 1000: return None
         
-            if start_id == -1 and MetaParser.get_keyword_line(id, gcode, MetaParser.CONFIG_START): start_id = id
-            if end_id == -1 and start_id != -1 and MetaParser.get_keyword_line(id, gcode, MetaParser.CONFIG_END): end_id = id
-        
-        if start_id == -1 or end_id - start_id > 1000: return None
-        
-        for block in gcode[start_id + 1 : end_id]:
-            line = block.command
+        for line in commands[start_id + 1 : end_id]:
             delimeter = line.find('=')
             if delimeter < 0: delimeter = line.find(',')
             key = line[1:delimeter].strip()

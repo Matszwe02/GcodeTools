@@ -52,45 +52,33 @@ class MetaParser:
 
 
     @staticmethod
-    def get_keyword_arg(line_no: int, gcode: Gcode, keyword: list[KW], seek_limit = 20):
-        
-        for offset in range(seek_limit):
-            if line_no - offset < 0: continue
-            if line_no - offset >= len(gcode): continue
-            line_content = gcode[line_no - offset].command
-            
-            for option in keyword:
-                if option.offset != offset and option.offset != -1:
-                    continue
-                
-                match = option.command.search(line_content)
-                if match:
-                    if option.allow_command is None and option.block_command is None:
-                        return (line_no - offset, line_content[match.end():])
-                    
-                    for id, nextline in enumerate(gcode[line_no - offset + 1 : line_no - offset + seek_limit + 1]):
-                        if option.block_command is not None and option.block_command.search(nextline.command):
-                            return (None, None)
-                        if option.allow_command is not None and option.allow_command.search(nextline.command):
-                            if option.offset == offset or (option.offset == -1 and offset == id):
-                                return (line_no - offset, line_content[match.end():])
-                            
-                    if option.allow_command is None:
-                        return (line_no - offset, line_content[match.end():])
-                
-        return (None, None)
-
-
-    @staticmethod
-    def get_keyword_lineno(line_no: int, gcode: Gcode, keyword: list[KW], seek_limit = 20) -> bool:
-        line_no, _ = MetaParser.get_keyword_arg(line_no, gcode, keyword, seek_limit)
-        return _
-
-
-    @staticmethod
-    def get_keyword_line(line_no: int, gcode: Gcode, keyword: list[KW], seek_limit = 20) -> bool:
-        _, expr = MetaParser.get_keyword_arg(line_no, gcode, keyword, seek_limit)
-        return expr is not None
+    def find_keywords(commands: list[str], keywords: list[list[KW]], seek_limit = 20) -> list[dict[int, str]]:
+        any_command = re.compile('|'.join(option.command.pattern for keyword in keywords for option in keyword))
+        candidate_lines = [(i, command) for i, command in enumerate(commands) if any_command.search(command)]
+        results = []
+        for keyword in keywords:
+            applies = []
+            for priority, option in enumerate(keyword):
+                for i, command in candidate_lines:
+                    match = option.command.search(command)
+                    if not match: continue
+                    argument = command[match.end():]
+                    following = commands[i + 1 : i + seek_limit + 1] if option.allow_command or option.block_command else []
+                    distances = range(min(seek_limit, len(commands) - i)) if option.offset == -1 else [option.offset] if i + option.offset < len(commands) else []
+                    for distance in distances:
+                        result = False if option.allow_command else argument
+                        for id, next_command in enumerate(following):
+                            if option.block_command and option.block_command.search(next_command): result = None
+                            elif option.offset == -1 and id != distance: continue
+                            elif option.allow_command and option.allow_command.search(next_command): result = argument
+                            else: continue
+                            break
+                        if result is not False: applies.append((distance, priority, i + distance, result))
+            closest = {}
+            for distance, priority, line, argument in sorted(applies, key=lambda a: a[:3]):
+                closest.setdefault(line, argument)
+            results.append({line: argument for line, argument in closest.items() if argument is not None})
+        return results
 
 
     @staticmethod
@@ -139,29 +127,15 @@ class MetaParser:
 
 
     @staticmethod
-    def get_object(id: int, gcode: Gcode):
-        
-        def sanitize(name: str):
-            return ''.join(c if c.isalnum() else '_' for c in name).strip('_')
-        
-        is_end = MetaParser.get_keyword_line(id, gcode, MetaParser.OBJECT_END)
-        if is_end:
-            return Static.NO_OBJECT
-        
-        _, name = MetaParser.get_keyword_arg(id, gcode, MetaParser.OBJECT_START)
-        if name is not None:
-            return sanitize(name)
-
-        return None
-
-
-    @staticmethod
     def fill_meta(gcode: Gcode, progress_callback: typing.Callable|None = None):
         """
         Args:
             progress_callback: `Callable(current: int, total: int)`
         passed `Gcode` gets modified so meta is added into it
         """
+        commands = [block.command for block in gcode]
+        object_end, object_start, layer_change, gcode_start, gcode_end = MetaParser.find_keywords(
+            commands, [MetaParser.OBJECT_END, MetaParser.OBJECT_START, MetaParser.LAYER_CHANGE, MetaParser.GCODE_START, MetaParser.GCODE_END])
         was_start = False
         layer = 0
         move_type = -1
@@ -173,16 +147,19 @@ class MetaParser:
         for id, block in enumerate(gcode):
                         
             move_type = MetaParser.get_type(block.command) or move_type
-            move_object = MetaParser.get_object(id, gcode) or move_object
+            if id in object_end:
+                move_object = Static.NO_OBJECT
+            elif id in object_start:
+                move_object = ''.join(c if c.isalnum() else '_' for c in object_start[id]).strip('_') or move_object
             # object_map = MetaParser.update_object_map(id, gcode, move_object, object_map)
             
-            if MetaParser.get_keyword_line(id, gcode, MetaParser.LAYER_CHANGE):
+            if id in layer_change:
                 layer += 1
             
-            if not was_start and MetaParser.get_keyword_line(id, gcode, MetaParser.GCODE_START):
+            if not was_start and id in gcode_start:
                 move_type = Static.PRINT_START
                 was_start = True
-            if MetaParser.get_keyword_line(id, gcode, MetaParser.GCODE_END):
+            if id in gcode_end:
                 move_type = Static.PRINT_END
             
             block.move_type = move_type
