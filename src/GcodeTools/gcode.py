@@ -256,7 +256,8 @@ class Gcode(list[Block]):
         if current.position.E != 0: move += print_coord('E', current.position.E)
         if current.position.F != prev.position.F: move += print_coord('F', current.position.F)
         
-        if move != '': out += 'G1' + move + '\n'
+        homing = current.emit_command and (current.command or '').split(';')[0].split()[:1] == [Static.HOME]
+        if move != '' and not homing: out += 'G1' + move + '\n'
         
         if current.position != Vector() and prev.position == Vector(): out = Static.HOME_DESC + '\n' + out
         

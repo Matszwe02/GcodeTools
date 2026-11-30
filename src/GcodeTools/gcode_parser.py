@@ -355,7 +355,9 @@ class GcodeParser:
             pd.coord_system.arc_plane = Static.ARC_PLANES[command]
         
         elif command == Static.HOME:
-            pd.coord_system.position = Vector()
+            for axis in [a for a in 'XYZ' if a in line_dict] or 'XYZ':
+                setattr(pd.coord_system.position, axis, 0)
+            emit_command = True
         
         else:
             emit_command = True
