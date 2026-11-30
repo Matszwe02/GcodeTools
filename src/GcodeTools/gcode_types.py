@@ -210,7 +210,6 @@ class Vector:
     def rotate(self, deg: int):
         """Rotate around Z axis with a given angle"""
         angle_rad = math.radians(deg)
-        if not (self.X and self.Y): return self
         x = self.X * math.cos(angle_rad) - self.Y * math.sin(angle_rad)
         y = self.X * math.sin(angle_rad) + self.Y * math.cos(angle_rad)
         
