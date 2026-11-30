@@ -103,33 +103,23 @@ class Gcode(list[Block]):
                 - compilation doesn't propagate forward, i.e. putting `M106` only affects newly created `Block`.
         """
         
-        idx = index if index < len(self) else -1
-        
-        if len(self) == 0:
-            if block is None: block = Block(config=self.config)
+        insert_at = len(self) if index == -1 else slice(index).indices(len(self))[1]
+        if block is None:
+            new = self[insert_at - 1].copy() if insert_at else Block()
+            new.position.E = 0
         else:
-            last_index = idx - 1 * (idx > 0)
-            
-            if block is None: block = self[last_index]
+            new = block.copy()
+        new.command = gcode
         
         if compile:
             parser = self.__get_parser__()
-            position = self[max(idx, 0) - 1].position if len(self) else Vector()
-            gcode_objs = parser._parse_line(parser.ParserData(CoordSystem(position=position), Block(None, gcode, True, block, self.config)))
-            for idx, obj in enumerate(gcode_objs):
-                if idx == -1:
-                    super().append(obj.block)
-                else:
-                    super().insert(index + idx, obj.block)
-            return
-        gcode_obj = block
-        gcode_obj.command = gcode
-        gcode_obj.emit_command = True
+            blocks = [data.block for data in parser._parse_line(parser.ParserData(CoordSystem(position=new.position.copy()), new), self.config)]
+        else:
+            new.emit_command = True
+            blocks = [new]
         
-        if idx == -1:
-            super().append(gcode_obj)
-            return
-        super().insert(index, gcode_obj)
+        for offset, new_block in enumerate(blocks):
+            super().insert(insert_at + offset, new_block)
 
 
     def __super__(self):
