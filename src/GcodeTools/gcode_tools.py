@@ -19,13 +19,15 @@ class Tools:
             cmd = line.command
             if 'bambustudio' in cmd.lower():
                 slicer = 'BambuStudio'
-                version = cmd.split('BambuStudio')[1].trim()
+                version = cmd.split('BambuStudio')[1].strip()
                 return (slicer, version)
             if 'generated' in cmd.lower():
                 line = cmd.split('by')[-1].split('with')[-1].replace('Version', '').replace('(R)', '').split()
+                if len(line) < 2: continue
                 slicer = line[0]
                 version = line[1]
                 return (slicer, version)
+        return ('', '')
 
 
     @staticmethod
@@ -41,7 +43,6 @@ class Tools:
             if end_id == -1 and start_id != -1 and MetaParser.get_keyword_line(id, gcode, MetaParser.CONFIG_END): end_id = id
         
         if start_id == -1 or end_id - start_id > 1000: return None
-        print(f'{start_id=}, {end_id=}')
         
         for block in gcode[start_id + 1 : end_id]:
             line = block.command
@@ -66,6 +67,7 @@ class Tools:
         """
         slicer, version = Tools.get_slicer_name(gcode)
         config = Tools.read_config(gcode)
+        if config is None: return {}
         output_files = {}
         if slicer.lower() in ['cura']:
             print(f'{slicer.lower()} doesn\'t generate configuration')
