@@ -345,9 +345,9 @@ class CoordSystem:
         self.position.set_value(F = c.F)
         
         if self.abs_xyz:
-            if c.X: c.X += self.offset.X
-            if c.Y: c.Y += self.offset.Y
-            if c.Z: c.Z += self.offset.Z
+            if c.X is not None: c.X += self.offset.X
+            if c.Y is not None: c.Y += self.offset.Y
+            if c.Z is not None: c.Z += self.offset.Z
             self.position.set_value(c.X, c.Y, c.Z)
         else:
             self.position.add_value(c.X, c.Y, c.Z)
@@ -365,12 +365,10 @@ class CoordSystem:
 
 
     def set_offset(self, X = None, Y = None, Z = None, E = None):
-        if X: self.offset.X = self.position.X - X
-        if Y: self.offset.Y = self.position.Y - Y
-        if Z: self.offset.Z = self.position.Z - Z
-        if E: self.offset.E = self.position.E - E
-        if self.abs_e:
-            self.abs_position_e += self.offset.E
+        if X is not None: self.offset.X = self.position.X - X
+        if Y is not None: self.offset.Y = self.position.Y - Y
+        if Z is not None: self.offset.Z = self.position.Z - Z
+        if E is not None and self.abs_e: self.abs_position_e = E
 
 
     def to_str(self, last_coords: 'CoordSystem|None' = None):
