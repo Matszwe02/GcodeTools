@@ -128,6 +128,7 @@ class Static:
 
 
 class Vector:
+    __slots__ = ('X', 'Y', 'Z', 'E', 'F')
 
     @staticmethod
     def one(with_e = False):
@@ -457,7 +458,8 @@ class Arc:
 
 
 class Block:
-    
+    __slots__ = ('command', 'emit_command', 'e_temp', 'e_wait', 'bed_temp', 'bed_wait', 'fan', 'T', 'object', 'move_type', 'layer', 'position')
+
     def __init__(self, command: str | None = None, emit_command = True, position=None, e_temp=None, e_wait=None, bed_temp=None, bed_wait=None, fan=None, T=None, object=-1, move_type=None, layer=0):
         
         self.command = command
