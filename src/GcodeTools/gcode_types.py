@@ -58,7 +58,7 @@ def check_null_except(obj, obj_type, on_none: typing.Callable|Exception|None = E
 class Config:
     """G-Code configuration"""
     
-    def __init__(self, precision = 5, speed = 1200, step = 0.1, enable_exclude_object = True):
+    def __init__(self, precision = 5, speed = 1200, step = 0.1, enable_exclude_object = True, arc_tolerance = 0.01):
         self.precision = precision
         """N decimal digits"""
         
@@ -69,6 +69,8 @@ class Config:
         """Step over which maths iterate"""
 
         self.enable_exclude_object = enable_exclude_object
+
+        self.arc_tolerance = arc_tolerance
 
 
 
@@ -426,7 +428,7 @@ class Arc:
         return self
 
 
-    def subdivide(self, next: Vector, step: float) -> list[Vector]:
+    def subdivide(self, next: Vector, tolerance: float) -> list[Vector]:
         
         center = self.ijk + self.position.xyz()
         radius = math.sqrt((self.ijk.X or 0)**2 + (self.ijk.Y or 0)**2)
@@ -434,31 +436,22 @@ class Arc:
         start_angle = math.atan2(-(self.ijk.Y or 0), -(self.ijk.X or 0))
         end_angle = math.atan2(next.Y - center.Y, next.X - center.X)
 
-        if self.dir == 3:
-            if end_angle < start_angle:
-                end_angle += 2 * math.pi
-        else:
-            if end_angle > start_angle:
-                end_angle -= 2 * math.pi
+        direction = 1 if self.dir == 3 else -1
+        sweep = direction * (end_angle - start_angle) % (2 * math.pi)
+        is_full_circle = sweep <= 1e-9
+        total_angle = direction * (2 * math.pi if is_full_circle else sweep)
 
-        total_angle = end_angle - start_angle
-        total_angle_normal = abs(total_angle / (2 * math.pi))
-
-        num_steps = max(math.ceil(min(max(8, (abs(total_angle) * radius / step)), 360 * total_angle_normal)), 1)
+        max_chord_angle = 2 * math.acos(1 - min(tolerance / radius, 1)) if radius > 0 else 2 * math.pi
+        num_steps = math.ceil(abs(total_angle) / max(max_chord_angle, 1e-6))
 
         vectors = []
-        e = (next.E) / num_steps
-
-        for i in range(num_steps):
-            t = i / (num_steps - 1) if num_steps > 1 else 0
+        for i in range(1, num_steps + 1):
+            t = i / num_steps
             angle = start_angle + t * total_angle
-            x = center.X + radius * math.cos(angle)
-            y = center.Y + radius * math.sin(angle)
             z = self.position.Z + t * (next.Z - self.position.Z)
+            vectors.append(Vector(center.X + radius * math.cos(angle), center.Y + radius * math.sin(angle), z, next.E / num_steps, next.F))
 
-            new_vector = Vector(x, y, z, e, self.position.F)
-            vectors.append(new_vector)
-
+        vectors[-1].set_value(next.X, next.Y, next.Z)
         return vectors
 
 

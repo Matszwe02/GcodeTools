@@ -367,7 +367,7 @@ class GcodeParser:
         if arc is not None:
             listdata = []
             pd_new = pd.copy()
-            for section in arc.subdivide(pd.block.position, config.step):
+            for section in arc.subdivide(pd.block.position, config.arc_tolerance):
                 # block = Block(None, pd.block.command.strip(), emit_command)
                 block = pd.block.copy()
                 block.command = pd.block.command.strip()
