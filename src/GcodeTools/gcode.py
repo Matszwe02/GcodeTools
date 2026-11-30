@@ -258,7 +258,7 @@ class Gcode(list[Block]):
         if out != '':
             if verbose:
                 out += '; '
-                out += remove_chars(json.dumps(self.block_to_dict(block_id)), '{} \"').replace(",", " ")
+                out += remove_chars(json.dumps(self.block_to_dict(block_id), default=Vector.to_dict), '{} \"').replace(",", " ")
                 out += '\n'
         
         return out
