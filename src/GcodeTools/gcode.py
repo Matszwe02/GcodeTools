@@ -3,7 +3,7 @@ from GcodeTools.gcode_types import *
 
 class Gcode(list[Block]):
     
-    def __init__(self, filename = None, *, gcode_str = None, config = Config(), block = Block(), progress_callback: typing.Callable|None = None):
+    def __init__(self, filename = None, *, gcode_str = None, config = None, block = Block(), progress_callback: typing.Callable|None = None):
         """
         Initializes a `Gcode` object.
 
@@ -14,7 +14,7 @@ class Gcode(list[Block]):
             block: `Block` - initial printer state
             progress_callback: `Callable(current: int, total: int)`
         """
-        self.config = config
+        self.config = config or Config()
         self.header = ''
         self.footer = ''
         self.objects: list[str] = []

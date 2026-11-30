@@ -306,7 +306,8 @@ class Vector:
 
 
 class CoordSystem:
-    def __init__(self, abs_xyz = True, abs_e = True, arc_plane = Static.ARC_PLANES['XY'], position = Vector(), offset = Vector(), abs_position_e = 0.0):
+    def __init__(self, abs_xyz = True, abs_e = True, arc_plane = Static.ARC_PLANES['XY'], position = None, offset = None, abs_position_e = 0.0):
+        position = position or Vector()
         if position.F is None:
             print('Warning: speed parameter is unset! Defaultnig to 1200 mm/min')
             position.set_value(F=1200)
@@ -315,7 +316,7 @@ class CoordSystem:
         self.abs_e = abs_e
         self.arc_plane = arc_plane
         self.position = position
-        self.offset = offset
+        self.offset = offset or Vector()
         self.abs_position_e = abs_position_e
 
     def __str__(self):
@@ -467,7 +468,7 @@ class Arc:
 
 class Block:
     
-    def __init__(self, command: str | None = None, emit_command = True, position=Vector(), e_temp=None, e_wait=None, bed_temp=None, bed_wait=None, fan=None, T=None, object=-1, move_type=None, layer=0):
+    def __init__(self, command: str | None = None, emit_command = True, position=None, e_temp=None, e_wait=None, bed_temp=None, bed_wait=None, fan=None, T=None, object=-1, move_type=None, layer=0):
         
         self.command = command
         self.emit_command = emit_command
@@ -480,7 +481,7 @@ class Block:
         self.object = object
         self.move_type = move_type
         self.layer = layer
-        self.position = position
+        self.position = position or Vector()
 
 
     def copy(self):
