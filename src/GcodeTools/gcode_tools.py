@@ -231,6 +231,9 @@ class Tools:
             filament_offset: `float` - amount of filament already extruding or that's retracted
         """
         
+        if index is None: return None
+        if index < 0: index += len(gcode)
+        if index < 1: return None
         distance = float(gcode[index].position.xyz() - gcode[index - 1].position.xyz())
         if distance < gcode.config.step: return None
         return (gcode[index].position.E - filament_offset) / distance
