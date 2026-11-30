@@ -340,6 +340,9 @@ class GcodeParser:
         elif command == Static.FAN_OFF:
             pd.block.fan = 0
         
+        elif command in (Static.E_TEMP_WAIT, Static.BED_TEMP_WAIT) and line_dict.keys() != {'0', 'S'}:
+            emit_command = True
+
         elif command == Static.E_TEMP or command == Static.E_TEMP_WAIT:
             pd.block.e_temp = line_dict.get('S', pd.block.e_temp)
             pd.block.e_wait = command == Static.E_TEMP_WAIT

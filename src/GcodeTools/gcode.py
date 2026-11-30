@@ -107,6 +107,7 @@ class Gcode(list[Block]):
         if block is None:
             new = self[insert_at - 1].copy() if insert_at else Block()
             new.position.E = 0
+            new.e_wait = new.bed_wait = 0
         else:
             new = block.copy()
         new.command = gcode
@@ -222,14 +223,14 @@ class Gcode(list[Block]):
                 if not self.config.enable_exclude_object: out += ';'
                 out += f'EXCLUDE_OBJECT_START NAME={current.object}\n'
         
-        if current.e_temp != prev.e_temp and current.e_temp is not None:
+        if current.e_temp != prev.e_temp and current.e_temp is not None and not current.e_wait:
             out += f'{Static.E_TEMP_DESC.format(current.e_temp)}\n'
-        if current.bed_temp != prev.bed_temp and current.bed_temp is not None:
+        if current.bed_temp != prev.bed_temp and current.bed_temp is not None and not current.bed_wait:
             out += f'{Static.BED_TEMP_DESC.format(current.bed_temp)}\n'
         
-        if current.e_temp != prev.e_temp and current.e_temp is not None and current.e_wait:
+        if current.e_wait and current.e_temp is not None:
             out += f'{Static.E_TEMP_WAIT_DESC.format(current.e_temp)}\n'
-        if current.bed_temp != prev.bed_temp and current.bed_temp is not None and current.bed_wait:
+        if current.bed_wait and current.bed_temp is not None:
             out += f'{Static.BED_TEMP_WAIT_DESC.format(current.bed_temp)}\n'
         
         if current.fan != prev.fan and current.fan is not None:

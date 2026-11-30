@@ -92,8 +92,8 @@ class Static:
     FAN_OFF = 'M107'
     E_TEMP = 'M104'
     BED_TEMP = 'M140'
-    E_TEMP_WAIT = 'M104'
-    BED_TEMP_WAIT = 'M140'
+    E_TEMP_WAIT = 'M109'
+    BED_TEMP_WAIT = 'M190'
     TOOL_CHANGE = 'T'
 
     ABSOLUTE_COORDS_DESC = 'G90; Absolute Coordinates'

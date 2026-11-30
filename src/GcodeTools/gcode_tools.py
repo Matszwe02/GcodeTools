@@ -345,6 +345,7 @@ class Tools:
                         past_item.position.F = move_speed
                     out_gcode.append(past_item.copy())
                     past_item.position.E = e_add
+                    past_item.e_wait = past_item.bed_wait = 0
                     out_gcode.append(past_item.copy())
                     out_gcode.append('G11; unretract')
                     e_add = 0
