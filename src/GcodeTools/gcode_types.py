@@ -339,31 +339,22 @@ class CoordSystem:
 
 
     def apply_move(self, params: dict[str, str]):
-        if params.get('0') in ['G0', 'G1', 'G2', 'G3']:
-            c = Coords(params)
-        else:
-            c = Coords({})
+        if params.get('0') not in ('G0', 'G1', 'G2', 'G3'): params = {}
+        return self.move(**{axis: float(params[axis]) for axis in 'XYZEF' if axis in params}).copy()
 
-        self.position.set_value(F = c.F)
-        
+
+    def move(self, X = None, Y = None, Z = None, E = None, F = None) -> Vector:
+        p = self.position
+        if F is not None: p.F = F
         if self.abs_xyz:
-            if c.X is not None: c.X += self.offset.X
-            if c.Y is not None: c.Y += self.offset.Y
-            if c.Z is not None: c.Z += self.offset.Z
-            self.position.set_value(c.X, c.Y, c.Z)
+            if X is not None: p.X = X + self.offset.X
+            if Y is not None: p.Y = Y + self.offset.Y
+            if Z is not None: p.Z = Z + self.offset.Z
         else:
-            self.position.add_value(c.X, c.Y, c.Z)
-        
-        if self.abs_e:
-            if c.E is not None:
-                self.position.E = (c.E - self.abs_position_e)
-                self.abs_position_e = c.E
-            else:
-                self.position.E = 0
-        else:
-            self.position.E = c.E or 0
-        
-        return self.position.copy()
+            p.add_value(X, Y, Z)
+        if self.abs_e and E is not None: p.E, self.abs_position_e = E - self.abs_position_e, E
+        else: p.E = E or 0
+        return p
 
 
     def set_offset(self, X = None, Y = None, Z = None, E = None):

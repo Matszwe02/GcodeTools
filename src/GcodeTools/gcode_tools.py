@@ -5,6 +5,7 @@ import base64
 import textwrap
 import os
 from GcodeTools.gcode_parser import MetaParser
+import numpy as np
 
 
 class Tools:
@@ -36,7 +37,7 @@ class Tools:
         Read slicer's config from `Gcode`
         """
         metadata = {}
-        commands = [block.command for block in gcode]
+        commands = gcode._commands()
         start_id = min(MetaParser.find_keywords(commands, [MetaParser.CONFIG_START])[0], default=-1)
         if start_id == -1: return None
         end_id = next((i for i in range(start_id, len(commands)) if any(end.command.search(commands[i]) for end in MetaParser.CONFIG_END)), -1)
@@ -143,31 +144,11 @@ class Tools:
         Returns:
             `tuple`: (`start_gcode`: Gcode, `end_gcode`: Gcode, `object_gcode`: Gcode, `objects`: dict[Gcode])
         """
-        object_gcode = gcode.new()
-        start_gcode = gcode.new()
-        end_gcode = gcode.new()
-        objects: dict[Gcode] = {}
-        
-        for block in gcode:
-            
-            if block.move_type == Static.PRINT_START:
-                start_gcode.append(block)
-            elif block.move_type == Static.PRINT_END:
-                end_gcode.append(block)
-            else:
-                object_gcode.append(block)
-            
-            object_id = block.object
-            if object_id >= 0:
-                object = gcode.objects[object_id]
-            else:
-                object = None
-            if object not in objects.keys():
-                objects[object] = gcode.new()
-            
-            objects[object].append(block)
-        
-        return (start_gcode, end_gcode, object_gcode, objects)
+        columns = gcode._as_columns()
+        subset = lambda selection: gcode.new(columns.take(selection))
+        is_start, is_end = columns.move_type == Static.PRINT_START, columns.move_type == Static.PRINT_END
+        objects = {gcode.objects[i] if i >= 0 else None: subset(columns.object == i) for i in dict.fromkeys(columns.object.tolist())}
+        return (subset(is_start), subset(is_end), subset(~(is_start | is_end)), objects)
 
 
     @staticmethod
@@ -177,17 +158,10 @@ class Tools:
         
         Warning: some commands that aren't handled, may be important for the G-code!
         """
-        
-        gcode_new = gcode.new()
-        pos = gcode[0].position
-        for item in gcode:
-            if item.position != pos:
-                pos = item.position
-                it = item.copy()
-                it.emit_command = False
-                it.command = ''
-                gcode_new.append(it)
-        return gcode_new
+        columns = gcode._as_columns()
+        moved = np.any([np.diff(getattr(columns, axis)) != 0 for axis in 'XYZEF'], axis=0)
+        new = columns.take(np.flatnonzero(moved) + 1)
+        return gcode.new(new.replace(emit_command=np.zeros(len(new), bool), command=np.full(len(new), '', object)))
 
 
     @staticmethod
@@ -200,22 +174,11 @@ class Tools:
             index: `int|None` - which block to affect (default `None` = all of them)
             force_extrusion: `bool` - on `True` forces flowrate even on non-extrusion moves
         """
-
-        gcode_new = gcode.copy()
-        def set_for_index(idx):
-            nonlocal gcode_new
-            if (force_extrusion or gcode_new[idx].position.E > 0) and idx > 0:
-                distance = float(gcode_new[idx].position.xyz() - gcode_new[idx - 1].position.xyz())
-                if distance < gcode.config.step: return
-                flow = distance * flowrate
-                gcode_new[idx].position.E = flow
-
-        if index:
-            set_for_index(index)
-            return gcode_new
-        for idx in range(len(gcode_new)):
-            set_for_index(idx)
-        return gcode_new
+        columns = gcode._as_columns()
+        distance_from_previous = np.sqrt(sum(np.power(np.diff(getattr(columns, axis), prepend=np.nan), np.full(len(columns), 2.0)) for axis in 'XYZ'))
+        mask = (distance_from_previous >= gcode.config.step) & ((columns.E > 0) | bool(force_extrusion))
+        if index: mask &= np.arange(len(columns)) == index
+        return gcode.new(columns.replace(E=np.where(mask, distance_from_previous * flowrate, columns.E)))
 
 
     @staticmethod
@@ -237,27 +200,24 @@ class Tools:
 
 
     @staticmethod
+    def _transform(gcode: Gcode, operation) -> Gcode:
+        columns = gcode._as_columns()
+        return gcode.new(columns.replace(**operation(Vector(columns.X, columns.Y, columns.Z, columns.E, columns.F)).to_dict()))
+
+
+    @staticmethod
     def translate(gcode: Gcode, vector: Vector) -> Gcode:
-        gcode_new = gcode.copy()
-        for i in gcode_new:
-            i.position += vector
-        return gcode_new
+        return Tools._transform(gcode, lambda position: position + vector)
 
 
     @staticmethod
     def rotate(gcode: Gcode, deg: int) -> Gcode:
-        gcode_new = gcode.copy()
-        for i in gcode_new:
-            i.position.rotate(deg)
-        return gcode_new
+        return Tools._transform(gcode, lambda position: position.rotate(deg))
 
 
     @staticmethod
     def scale(gcode: Gcode, scale: int|Vector) -> Gcode:
-        gcode_new = gcode.copy()
-        for i in gcode_new:
-            i.position *= scale
-        return gcode_new
+        return Tools._transform(gcode, lambda position: position * scale)
 
 
     @staticmethod
@@ -277,17 +237,8 @@ class Tools:
         Returns:
             `tuple` of (low_corner, high_corner)
         """
-        low_corner: Vector = gcode[0].position.xyz()
-        high_corner: Vector = gcode[0].position.xyz()
-        
-        lower_bound = lambda a,b: a if a < b else b
-        upper_bound = lambda a,b: a if a > b else b
-        
-        for item in gcode:
-            high_corner = high_corner.vector_op(item.position, upper_bound)
-            low_corner = low_corner.vector_op(item.position, lower_bound)
-            
-        return (low_corner.xyz(), high_corner.xyz())
+        columns = gcode._as_columns()
+        return tuple(Vector(*(float(bound(getattr(columns, axis))) for axis in 'XYZ')) for bound in (np.min, np.max))
 
 
     @staticmethod
@@ -295,23 +246,15 @@ class Tools:
         """
         Calculate the center of mass of the model
         """
-        total_volume = 0
-        sum = Vector()
-        sum_e = 0
-        
-        for block in gcode:
-            pos = block.position
-            sum_e += pos.E or 0
-            if sum_e > 0:
-                volume = (pos.E or 0) + sum_e
-                total_volume += volume
-                
-                sum += pos * volume
-        
+        columns = gcode._as_columns()
+        sum_e = np.cumsum(columns.E)
+        volume = np.where(sum_e > 0, columns.E + sum_e, 0.0)
+        sequential_sum = lambda values: float(np.cumsum(values)[-1]) if len(values) else 0.0
+        total_volume = sequential_sum(volume)
         if total_volume < gcode.config.step:
             return Vector()
         
-        return (sum / total_volume).xyz()
+        return Vector(*(sequential_sum(getattr(columns, axis) * volume) / total_volume for axis in 'XYZ'))
 
 
     # TODO: regenerate_travels:
@@ -359,18 +302,14 @@ class Tools:
         """
         Remove embedded thumbnails from gcode
         """
-        new_gcode = gcode.new()
-        start = -1
-        for idx, i in enumerate(gcode):
-            if start > -1:
-                if i.command == '; THUMBNAIL_BLOCK_END':
-                    start = -1
-            elif i.command == '; THUMBNAIL_BLOCK_START':
-                start = idx
-            else:
-                new_gcode.append(i)
-        
-        return new_gcode
+        commands = gcode._commands()
+        keep = np.ones(len(commands), bool)
+        inside = False
+        for i, command in enumerate(commands):
+            if inside or command == '; THUMBNAIL_BLOCK_START':
+                keep[i] = False
+                inside = command != '; THUMBNAIL_BLOCK_END'
+        return gcode.new(gcode._as_columns().take(keep))
 
 
     @staticmethod

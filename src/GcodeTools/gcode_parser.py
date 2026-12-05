@@ -1,7 +1,10 @@
 from GcodeTools.gcode_types import *
-from GcodeTools.gcode import Gcode
+from GcodeTools.gcode import Gcode, BlockColumns, COLUMNS, to_arrays, block_row
+import numpy as np
 import re
 
+
+PRINTER_STATE = slice(COLUMNS.index('e_temp'), None)
 
 
 class MetaParser:
@@ -133,25 +136,23 @@ class MetaParser:
             progress_callback: `Callable(current: int, total: int)`
         passed `Gcode` gets modified so meta is added into it
         """
-        commands = [block.command for block in gcode]
+        commands = gcode._commands()
         object_end, object_start, layer_change, gcode_start, gcode_end = MetaParser.find_keywords(
             commands, [MetaParser.OBJECT_END, MetaParser.OBJECT_START, MetaParser.LAYER_CHANGE, MetaParser.GCODE_START, MetaParser.GCODE_END])
         was_start = False
         layer = 0
         move_type = -1
         move_object = ''
-        len_gcode = len(gcode)
-        # object_map = {}
         gcode.objects = []
+        meta_changing_lines = sorted({i for i, command in enumerate(commands) if command.startswith(';')}.union(object_end, object_start, layer_change, gcode_start, gcode_end))
+        meta_starts, meta_values = [0], [(move_type, -1, layer)]
         
-        for id, block in enumerate(gcode):
-                        
-            move_type = MetaParser.get_type(block.command) or move_type
+        for id in meta_changing_lines:
+            move_type = MetaParser.get_type(commands[id]) or move_type
             if id in object_end:
                 move_object = Static.NO_OBJECT
             elif id in object_start:
                 move_object = ''.join(c if c.isalnum() else '_' for c in object_start[id]).strip('_') or move_object
-            # object_map = MetaParser.update_object_map(id, gcode, move_object, object_map)
             
             if id in layer_change:
                 layer += 1
@@ -162,19 +163,18 @@ class MetaParser:
             if id in gcode_end:
                 move_type = Static.PRINT_END
             
-            block.move_type = move_type
             if move_object and isinstance(move_object, str) and not move_object.isdigit() and move_object not in gcode.objects:
                 gcode.objects.append(move_object)
-            try:
-                block.object = gcode.objects.index(move_object)
-            except ValueError:
-                block.object = -1
-
-            # block.object = object_map.get(move_object, move_object) if move_object != -1 else ''
-            block.layer = layer
-            
-            if progress_callback:
-                progress_callback(id, len_gcode)
+            meta_starts.append(id)
+            meta_values.append((move_type, gcode.objects.index(move_object) if move_object in gcode.objects else -1, layer))
+        
+        for i in range(len(commands) if progress_callback else 0): progress_callback(i, len(commands))
+        lines_per_meta = np.diff(meta_starts + [len(commands)])
+        columns = {name: np.repeat(array, lines_per_meta) for name, array in to_arrays(meta_values, ('move_type', 'object', 'layer')).items()}
+        if gcode._columns is None:
+            for block, *values in zip(gcode, *(array.tolist() for array in columns.values())): block.move_type, block.object, block.layer = values
+        else:
+            gcode._columns = gcode._columns.replace(**columns)
         return gcode
 
 
@@ -196,6 +196,20 @@ class GcodeParser:
 
 
     @staticmethod
+    def _write_parts(gcode: Gcode, verbose: bool, progress_callback: typing.Callable|None):
+        coords = CoordSystem(position=Vector(F=gcode.config.speed), abs_e=False)
+        yield gcode.header + '\n' + coords.to_str()
+
+        lines = gcode._lines(verbose)
+        for i, line in enumerate(lines):
+            yield line
+            if progress_callback:
+                progress_callback(i, len(lines))
+
+        yield '\n' + gcode.footer
+
+
+    @staticmethod
     def write_str(gcode: Gcode, verbose = False, progress_callback: typing.Callable|None = None):
         """
         Write G-Code as a string
@@ -207,22 +221,7 @@ class GcodeParser:
         Returns:
             str
         """
-        coords = CoordSystem(position=Vector(F=gcode.config.speed), abs_e=False)
-        out_str = gcode.header + '\n' + coords.to_str()
-
-        len_blocks = len(gcode)
-
-        for i in range(len_blocks):
-            
-            line_str = gcode.block_to_str(i, verbose)
-            
-            out_str += line_str
-            
-            if progress_callback:
-                progress_callback(i, len_blocks)
-        
-        
-        return out_str + '\n' + gcode.footer
+        return ''.join(GcodeParser._write_parts(gcode, verbose, progress_callback))
 
 
     @staticmethod
@@ -236,23 +235,8 @@ class GcodeParser:
             verbose: `bool` - include Block's metadata for each line. Warning: takes up much more time and space
             progress_callback: `Callable(current: int, total: int)`
         """
-        coords = CoordSystem(position=Vector(F=gcode.config.speed), abs_e=False)
-        
         with open(filename, 'w') as f:
-            f.write(gcode.header + '\n' + coords.to_str())
-
-            len_blocks = len(gcode)
-
-            for i in range(len_blocks):
-                
-                line_str = gcode.block_to_str(i, verbose)
-                
-                f.write(line_str)
-                
-                if progress_callback:
-                    progress_callback(i, len_blocks)
-
-            f.write('\n' + gcode.footer)
+            f.writelines(GcodeParser._write_parts(gcode, verbose, progress_callback))
 
 
     @staticmethod
@@ -343,26 +327,16 @@ class GcodeParser:
             emit_command = True
 
         pd.block.position = pd.coord_system.apply_move(line_dict)
+        pd.block.command, pd.block.emit_command = pd.block.command.strip(), emit_command
 
-        if arc is not None:
-            listdata = []
-            pd_new = pd.copy()
-            for section in arc.subdivide(pd.block.position, config.arc_tolerance):
-                # block = Block(None, pd.block.command.strip(), emit_command)
-                block = pd.block.copy()
-                block.command = pd.block.command.strip()
-                block.emit_command = emit_command
-                block.position = section
-                pd_new.block = block
-                listdata.append(pd_new.copy())
-            return listdata
-        
-        else:
-            block = pd.block.copy()
-            block.command = pd.block.command.strip()
-            block.emit_command = emit_command
-            pd.block = block
-            return [pd]
+        if arc is None: return [pd]
+
+        sections = []
+        for position in arc.subdivide(pd.block.position, config.arc_tolerance):
+            section = pd.copy()
+            section.block.position = position
+            sections.append(section)
+        return sections
 
 
     @staticmethod
@@ -371,23 +345,31 @@ class GcodeParser:
         coord_system = CoordSystem(position=Vector(F=gcode.config.speed))
         block = block.copy()
         block.position = coord_system.position
-        
-        gcode_lines = list(filter(str.strip, gcode_str.split('\n')))
-        
-        len_gcode_lines = len(gcode_lines)
-        
+        block.e_wait = block.bed_wait = 0
+        gcode_lines = [line for line in map(str.strip, gcode_str.split('\n')) if line]
         pd = GcodeParser.ParserData(coord_system, block)
+        printer_state = block_row(block)[PRINTER_STATE]
+        rows = []
         
         for i, line in enumerate(gcode_lines):
-            
-            pd.block.command = line
-            list_pd:list[GcodeParser.ParserData] = GcodeParser._parse_line(pd, gcode.config)
-            
-            for num in list_pd:
-                gcode.append(num.block)
-            pd = list_pd[-1]
+            code = line.split(';', 1)[0]
+            is_comment_or_plain_move = not code or code.startswith(('G1 ', 'G0 ')) and '=' not in code and '(' not in code
+            if is_comment_or_plain_move:
+                p = pd.coord_system.move(**{word[0]: float(word[1:]) for word in code[3:].split() if word[0] in 'XYZEF'})
+                rows.append((p.X, p.Y, p.Z, p.E, p.F, line, not code) + printer_state)
+            else:
+                pd.block.command = line
+                pd.block.position = pd.coord_system.position.copy()
+                list_pd:list[GcodeParser.ParserData] = GcodeParser._parse_line(pd, gcode.config)
+                rows.extend(block_row(num.block) for num in list_pd)
+                pd = list_pd[-1]
+                pd.block.e_wait = pd.block.bed_wait = 0
+                printer_state = block_row(pd.block)[PRINTER_STATE]
             
             if progress_callback:
-                progress_callback(i, len_gcode_lines)
+                progress_callback(i, len(gcode_lines))
         
+        parsed = BlockColumns(**to_arrays(rows))
+        if len(gcode): list.extend(gcode._create_blocks(), parsed.blocks())
+        else: gcode._columns = parsed
         return gcode

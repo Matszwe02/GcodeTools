@@ -1,7 +1,37 @@
 from GcodeTools.gcode_types import *
+from operator import attrgetter
+from types import SimpleNamespace
+import numpy as np
+
+
+COLUMNS = [*'XYZEF', *Block.__slots__[:-1]]
+DTYPES = dict.fromkeys('XYZEF', float) | {'emit_command': bool, 'object': np.int64, 'layer': np.int64}
+block_row = attrgetter(*[f'position.{axis}' for axis in 'XYZEF'], *Block.__slots__[:-1])
+
+
+def to_arrays(rows: list[tuple], names = COLUMNS) -> dict[str, np.ndarray]:
+    arrays = {name: np.array(v, DTYPES.get(name, object)) for name, v in zip(names, zip(*rows) if rows else [()] * len(names))}
+    for axis in arrays.keys() & set('XYZEF'): arrays[axis][np.isnan(arrays[axis])] = 0
+    return arrays
+
+
+class BlockColumns(SimpleNamespace):
+    def __len__(self):
+        return len(self.X)
+
+    def blocks(self):
+        for x, y, z, e, f, command, emit, *rest in zip(*(getattr(self, name).tolist() for name in COLUMNS)):
+            yield Block(command, emit, Vector(x, y, z, e, f), *rest)
+
+    def replace(self, **columns):
+        return BlockColumns(**vars(self) | columns)
+
+    def take(self, sel):
+        return BlockColumns(**{name: array[sel] for name, array in vars(self).items()})
 
 
 class Gcode(list[Block]):
+    _columns: BlockColumns|None = None
     
     def __init__(self, filename = None, *, gcode_str = None, config = None, block = Block(), progress_callback: typing.Callable|None = None):
         """
@@ -26,6 +56,21 @@ class Gcode(list[Block]):
         elif gcode_str:
             self = self.__get_parser__().generate_moves(self, gcode_str, block, progress_callback)
             self.__fill_meta__()
+
+
+    def _create_blocks(self):
+        if self._columns is not None:
+            columns, self._columns = self._columns, None
+            list.extend(self, columns.blocks())
+        return self
+
+
+    def _as_columns(self) -> BlockColumns:
+        return self._columns if self._columns is not None else BlockColumns(**to_arrays(list(map(block_row, list.__iter__(self)))))
+
+
+    def _commands(self) -> list[str]:
+        return self._columns.command.tolist() if self._columns is not None else [block.command for block in self]
 
 
     def __get_parser__(self):
@@ -67,19 +112,21 @@ class Gcode(list[Block]):
         return self.__get_parser__().write_file(self, filename, verbose, progress_callback)
 
 
-    def new(self):
+    def new(self, columns: BlockColumns|None = None):
         """
         Create an empty G-code list with self's config
         """
         new = Gcode()
         new.config = self.config
         new.objects = self.objects
+        new._columns = columns
         return new
 
 
     def __add_block__(self, block: Block, index: int):
         """The same as `Gcode.insert()`"""
 
+        self._create_blocks()
         idx = index if index < len(self) else -1
         block_obj = block.copy()
         if idx == -1:
@@ -103,6 +150,7 @@ class Gcode(list[Block]):
                 - compilation doesn't propagate forward, i.e. putting `M106` only affects newly created `Block`.
         """
         
+        self._create_blocks()
         insert_at = len(self) if index == -1 else slice(index).indices(len(self))[1]
         if block is None:
             new = self[insert_at - 1].copy() if insert_at else Block()
@@ -123,27 +171,16 @@ class Gcode(list[Block]):
             super().insert(insert_at + offset, new_block)
 
 
-    def __super__(self):
-        return super()
-
-
-    def __iter__(self):
-        return super().__iter__()
-
-
     def __getitem__(self, key):
         """Returns a shallow copy of `Gcode` or `Block`"""
-        if isinstance(key, slice):
-            new_gcode = self.new()
-            for block in super().__getitem__(key):
-                new_gcode.__super__().append(block)
-            return new_gcode
-        else:
-            return super().__getitem__(key)
+        if not isinstance(key, slice): return list.__getitem__(self._create_blocks(), key)
+        new_gcode = self.new(None if self._columns is None else self._columns.take(key))
+        list.extend(new_gcode, list.__getitem__(self, key))
+        return new_gcode
 
 
     def __len__(self):
-        return super().__len__()
+        return len(self._columns) if self._columns is not None else super().__len__()
 
 
     def __add__(self, other):
@@ -170,14 +207,9 @@ class Gcode(list[Block]):
 
 
     def copy(self):
-        gcode = self.new()
-        gcode.header = self.header
-        gcode.footer = self.footer
-        gcode.objects = self.objects
-        
-        for i in self:
-            gcode.append(i.copy())
-        
+        gcode = self.new(self._columns)
+        gcode.header, gcode.footer = self.header, self.footer
+        if self._columns is None: list.extend(gcode, [block.copy() for block in self])
         return gcode
 
 
@@ -190,94 +222,66 @@ class Gcode(list[Block]):
             list[Gcode]: List of Gcode, one for each layer
         """
         
-        layer_dict = {}
-        
-        for block in self:
-            layer_num = block.layer
-            if layer_num is not None:
-                if layer_num not in layer_dict:
-                    layer_dict[layer_num] = self.new()
-                layer_dict[layer_num].append(block.copy())
-        
-        return [layer_dict[i] for i in sorted(layer_dict.keys())]
+        columns = self._as_columns()
+        return [self.new(columns.take(np.flatnonzero(columns.layer == i))) for i in np.unique(columns.layer)]
 
 
 
-    def block_to_str(self, block_id: int, verbose=False):
-        """Returns gcode string of `Block`"""
-        
-        current: Block = self[block_id]
-        if block_id < 1: prev = Block()
-        else: prev: Block = self[block_id - 1]
+    def _lines(self, verbose = False) -> list[str]:
+        columns = self._as_columns()
+        n = len(columns)
+        previous = lambda column, first: np.concatenate([[first], column])[:-1]
+        changed_to_value = lambda column: (column != previous(column, None)) & np.not_equal(column, None)
 
-        out = ''
-        if current.layer != prev.layer:
-            out += ';LAYER_CHANGE\n'
-        if current.move_type != prev.move_type:
-            out += f';TYPE:{Static.MOVE_TYPES.get(current.move_type, Static.MOVE_TYPES[-1])}\n'
-        if current.object != prev.object:
-            if prev.object > -1:
-                if not self.config.enable_exclude_object: out += ';'
-                out += f'EXCLUDE_OBJECT_END NAME={prev.object}\n'
-            if current.object > -1:
-                if not self.config.enable_exclude_object: out += ';'
-                out += f'EXCLUDE_OBJECT_START NAME={current.object}\n'
-        
-        if current.e_temp != prev.e_temp and current.e_temp is not None and not current.e_wait:
-            out += f'{Static.E_TEMP_DESC.format(current.e_temp)}\n'
-        if current.bed_temp != prev.bed_temp and current.bed_temp is not None and not current.bed_wait:
-            out += f'{Static.BED_TEMP_DESC.format(current.bed_temp)}\n'
-        
-        if current.e_wait and current.e_temp is not None:
-            out += f'{Static.E_TEMP_WAIT_DESC.format(current.e_temp)}\n'
-        if current.bed_wait and current.bed_temp is not None:
-            out += f'{Static.BED_TEMP_WAIT_DESC.format(current.bed_temp)}\n'
-        
-        if current.fan != prev.fan and current.fan is not None:
-            out += f'{Static.FAN_SPEED_DESC.format(current.fan)}\n'
-        if current.T != prev.T and current.T is not None:
-            out += f'{Static.TOOL_CHANGE_DESC.format(current.T)}\n'
-        
-        print_coord = lambda param, a: '' f' {param}{a:.{self.config.precision}f}'.rstrip('0').rstrip('.')
-        move = ''
+        def fill(mask, values):
+            out = np.full(n, '', object)
+            out[mask] = values
+            return out
 
-        if current.position.X != prev.position.X: move += print_coord('X', current.position.X)
-        if current.position.Y != prev.position.Y: move += print_coord('Y', current.position.Y)
-        if current.position.Z != prev.position.Z: move += print_coord('Z', current.position.Z)
-        if current.position.E != 0: move += print_coord('E', current.position.E)
-        if current.position.F != prev.position.F: move += print_coord('F', current.position.F)
-        
-        homing = current.emit_command and (current.command or '').split(';')[0].split()[:1] == [Static.HOME]
-        if move != '' and not homing: out += 'G1' + move + '\n'
-        
-        if current.position != Vector() and prev.position == Vector(): out = Static.HOME_DESC + '\n' + out
-        
-        
-        if current.emit_command and current.command:
-            out += current.command + '\n'
-        
-        if out != '':
-            if verbose:
-                out += '; '
-                out += remove_chars(json.dumps(self.block_to_dict(block_id), default=Vector.to_dict), '{} \"').replace(",", " ")
-                out += '\n'
-        
-        return out
+        text = lambda column, mask, template: fill(mask, [template.format(value) for value in column[mask].tolist()])
+
+        def coordinate(axis):
+            column = getattr(columns, axis)
+            mask = column != (0 if axis == 'E' else previous(column, 0.0))
+            unique_bits, inverse = np.unique(column[mask].view(np.int64), return_inverse=True)
+            return fill(mask, np.array([f' {axis}{value:.{self.config.precision}f}'.rstrip('0').rstrip('.') for value in unique_bits.view(np.float64).tolist()], object)[inverse])
+
+        exclude = '' if self.config.enable_exclude_object else ';'
+        types = np.array([Static.MOVE_TYPES.get(t, Static.MOVE_TYPES[-1]) for t in columns.move_type.tolist()], object)
+
+        layer_changed = columns.layer != previous(columns.layer, 0)
+        type_changed = columns.move_type != previous(columns.move_type, None)
+        previous_object = previous(columns.object, -1)
+        object_changed = columns.object != previous_object
+        e_wait = columns.e_wait.astype(bool) & np.not_equal(columns.e_temp, None)
+        bed_wait = columns.bed_wait.astype(bool) & np.not_equal(columns.bed_temp, None)
+        emitted = np.flatnonzero(columns.emit_command)
+        is_homing = np.zeros(n, bool)
+        is_homing[emitted] = [(command or '').split(';')[0].split()[:1] == [Static.HOME] for command in columns.command[emitted].tolist()]
+        move_words = sum(map(coordinate, 'YZEF'), coordinate('X'))
+        out = (text(columns.layer, layer_changed, ';LAYER_CHANGE\n')
+            + text(types, type_changed, ';TYPE:{0}\n')
+            + text(previous_object, object_changed & (previous_object > -1), exclude + 'EXCLUDE_OBJECT_END NAME={0}\n')
+            + text(columns.object, object_changed & (columns.object > -1), exclude + 'EXCLUDE_OBJECT_START NAME={0}\n')
+            + text(columns.e_temp, changed_to_value(columns.e_temp) & ~e_wait, Static.E_TEMP_DESC + '\n')
+            + text(columns.bed_temp, changed_to_value(columns.bed_temp) & ~bed_wait, Static.BED_TEMP_DESC + '\n')
+            + text(columns.e_temp, e_wait, Static.E_TEMP_WAIT_DESC + '\n')
+            + text(columns.bed_temp, bed_wait, Static.BED_TEMP_WAIT_DESC + '\n')
+            + text(columns.fan, changed_to_value(columns.fan), Static.FAN_SPEED_DESC + '\n')
+            + text(columns.T, changed_to_value(columns.T), Static.TOOL_CHANGE_DESC + '\n')
+            + np.where((move_words != '') & ~is_homing, 'G1' + move_words + '\n', ''))
+
+        at_origin = ~np.any([getattr(columns, axis) for axis in 'XYZEF'], axis=0)
+        out = np.where(previous(at_origin, True) & ~at_origin, Static.HOME_DESC + '\n' + out, out)
+        out += text(columns.command, columns.emit_command & columns.command.astype(bool), '{0}\n')
+
+        if verbose:
+            written = np.flatnonzero(out != '')
+            blocks = columns.take(written).blocks() if self._columns is not None else map(super().__getitem__, written.tolist())
+            for i, block in zip(written, blocks):
+                out[i] += '; ' + remove_chars(json.dumps({name: getattr(block, name) for name in Block.__slots__}, default=Vector.to_dict), '{} \"').replace(",", " ") + '\n'
+        return out.tolist()
 
 
-    def block_to_dict(self, block_id):
-        current: Block = self[block_id]
-        return {
-            'command': current.command,
-            'emit_command': current.emit_command,
-            'e_temp': current.e_temp,
-            'e_wait': current.e_wait,
-            'bed_temp': current.bed_temp,
-            'bed_wait': current.bed_wait,
-            'fan': current.fan,
-            'T': current.T,
-            'object': current.object,
-            'move_type': current.move_type,
-            'layer': current.layer,
-            'position': current.position
-        }
+for _name in "__iter__ __setitem__ __delitem__ __contains__ __reversed__ __eq__ __ne__ __repr__ __iadd__ __imul__ __mul__ __rmul__ index count pop remove reverse sort clear".split():
+    setattr(Gcode, _name, lambda self, *args, _method = getattr(list, _name), **kwargs: _method(self._create_blocks(), *args, **kwargs))
