@@ -91,6 +91,12 @@ gcode = Gcode().from_file('file.gcode', update)
 ```
 
 
+# Thumbnails
+
+Thumbnails are rendered with WebGPU. Rendering is headless, so no window or display is needed, and it runs on Vulkan (Linux, Windows), DirectX 12 (Windows) and Metal (macOS). Without a GPU it automatically falls back to a software renderer, which on Linux comes from Mesa (`mesa-vulkan-drivers`).
+
+Install it with `pip install GcodeTools[thumbnails]`; the interactive viewer additionally needs `tkinter`.
+
 # Example usage
 
 Example to move objects that have `benchy` in their name, by `translation` vector. It will also trim gcode (minify).
@@ -167,28 +173,23 @@ gcode = Gcode('gcode.gcode')
 config = Tools.generate_config_files(gcode, './config')
 ```
 
-Generate thumbnails (experimental, and in current version slow)
+Generate thumbnails
 
 ```py
-# For this feature you need to install additional package:
 # pip install GcodeTools[thumbnails]
-
-# If this code fails, try setting `backend` to one of: ['openGL3_glfw', 'openGL3_egl', 'openGL_mock']
-
-backend = 'auto'
 
 import GcodeTools
 from GcodeTools.Thumbnails import gcode_thumbnails
 
 gcode = Gcode('gcode.gcode')
 
-img = gcode_thumbnails.Thumbnails.generate_thumbnail(gcode, backend=backend)
+img = gcode_thumbnails.Thumbnails.generate_thumbnail(gcode)
 thumb_gcode = gcode_thumbnails.Thumbnails.set_thumbnail(gcode, img)
 
 img.save('thumb.png')
 thumb_gcode.write_file('out.gcode')
 
-# gcode_thumbnails.Thumbnails.interactive(gcode, color_moves = True, backend=backend) # to open gcode viewer
+# gcode_thumbnails.Thumbnails.interactive(gcode, color_moves = True) # to open gcode viewer
 
 ```
 
