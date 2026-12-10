@@ -327,7 +327,7 @@ def main():
     
     # --- Call the report generation function ---
     if processed_data:
-        generate_report_image(processed_data, os.path.join(os.path.dirname(__file__), 'gcode_report.png'))
+        generate_report_image(sorted(processed_data, key=lambda item: item['filename'].lower()),os.path.join(os.path.dirname(__file__), 'gcode_report.png'))
     else:
         print("No G-code data processed or an error occurred. Report image not generated.")
 
