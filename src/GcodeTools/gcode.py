@@ -251,6 +251,7 @@ class Gcode(list[Block]):
 
         layer_changed = columns.layer != previous(columns.layer, 0)
         type_changed = columns.move_type != previous(columns.move_type, None)
+        object_names = np.array([self.objects[i] if 0 <= i < len(self.objects) else i for i in columns.object.tolist()], object)
         previous_object = previous(columns.object, -1)
         object_changed = columns.object != previous_object
         e_wait = columns.e_wait.astype(bool) & np.not_equal(columns.e_temp, None)
@@ -261,8 +262,8 @@ class Gcode(list[Block]):
         move_words = sum(map(coordinate, 'YZEF'), coordinate('X'))
         out = (text(columns.layer, layer_changed, ';LAYER_CHANGE\n')
             + text(types, type_changed, ';TYPE:{0}\n')
-            + text(previous_object, object_changed & (previous_object > -1), exclude + 'EXCLUDE_OBJECT_END NAME={0}\n')
-            + text(columns.object, object_changed & (columns.object > -1), exclude + 'EXCLUDE_OBJECT_START NAME={0}\n')
+            + text(previous(object_names, ''), object_changed & (previous_object > -1), exclude + 'EXCLUDE_OBJECT_END NAME={0}\n')
+            + text(object_names, object_changed & (columns.object > -1), exclude + 'EXCLUDE_OBJECT_START NAME={0}\n')
             + text(columns.e_temp, changed_to_value(columns.e_temp) & ~e_wait, Static.E_TEMP_DESC + '\n')
             + text(columns.bed_temp, changed_to_value(columns.bed_temp) & ~bed_wait, Static.BED_TEMP_DESC + '\n')
             + text(columns.e_temp, e_wait, Static.E_TEMP_WAIT_DESC + '\n')
