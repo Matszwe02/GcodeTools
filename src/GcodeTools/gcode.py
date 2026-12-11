@@ -112,13 +112,14 @@ class Gcode(list[Block]):
         return self.__get_parser__().write_file(self, filename, verbose, progress_callback)
 
 
-    def new(self, columns: BlockColumns|None = None):
+    def new(self, columns: BlockColumns|None = None, keep_header: bool = True):
         """
-        Create an empty G-code list with self's config
+        Create an empty G-code list with self's config; `keep_header` copies header and footer
         """
         new = Gcode()
         new.config = self.config
         new.objects = self.objects
+        if keep_header: new.header, new.footer = self.header, self.footer
         new._columns = columns
         return new
 
@@ -208,7 +209,6 @@ class Gcode(list[Block]):
 
     def copy(self):
         gcode = self.new(self._columns)
-        gcode.header, gcode.footer = self.header, self.footer
         if self._columns is None: list.extend(gcode, [block.copy() for block in self])
         return gcode
 
